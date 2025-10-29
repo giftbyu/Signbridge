@@ -27,7 +27,7 @@ body {
 
 header {
     margin: 0rem 0 1rem;
-    height: 50px; /* Beri tinggi agar layout stabil */
+    height: 50px; 
     display: flex;
     align-items: center;
 }
@@ -67,7 +67,7 @@ main {
     height: 100%;
     width: 100%;
     object-fit: cover;
-    transform: scaleX(-1); /* Ini kuncinya: membalik secara horizontal */
+    transform: scaleX(-1); 
 }
 
 #field-container {
