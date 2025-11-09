@@ -30,6 +30,7 @@ export default function HomePage() {
   const speechRecognitionRef = useRef<SpeechRecognition | null>(null);
   const lastPredictionRef = useRef("");
   const predictionCountRef = useRef(0);
+  const lastSendTimeRef = useRef(0);
   
   const [isModelLoading, setIsModelLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -44,8 +45,10 @@ export default function HomePage() {
   const [brightness, setBrightness] = useState(100);
   const [contrast, setContrast] = useState(100);
   const [blur, setBlur] = useState(0);
+  const [handCountWarning, setHandCountWarning] = useState("");
 
-  const PREDICTION_THRESHOLD = 5;
+  const PREDICTION_THRESHOLD = 3; // Dikurangi dari 5 ke 3 untuk respons lebih cepat
+  const SEND_INTERVAL = 300; // Milliseconds - throttle request ke server
   
   const videoStyle = {
     filter: `brightness(${brightness}%) contrast(${contrast}%) blur(${blur}px)`
@@ -147,7 +150,34 @@ export default function HomePage() {
   };
 
   const sendToServer = async (landmarks: NormalizedLandmark[][]) => {
+    // Throttling: Cek apakah sudah cukup waktu sejak pengiriman terakhir
+    const now = Date.now();
+    if (now - lastSendTimeRef.current < SEND_INTERVAL) {
+      return;
+    }
+    lastSendTimeRef.current = now;
+
     if (!videoRef.current) return;
+
+    // Validasi mode deteksi
+    const modeSelect = document.getElementById("detection-mode") as HTMLSelectElement;
+    const detectionMode = modeSelect.value.toLowerCase().includes('sibi') ? 'sibi' : 'bisindo';
+    
+    // Validasi jumlah tangan sesuai mode
+    const expectedHands = detectionMode === 'sibi' ? 1 : 2;
+    if (landmarks.length !== expectedHands) {
+      const warningMsg = `Mode ${detectionMode.toUpperCase()} memerlukan ${expectedHands} tangan, terdeteksi ${landmarks.length}`;
+      console.warn(warningMsg);
+      setHandCountWarning(warningMsg);
+      return; // Skip jika jumlah tangan tidak sesuai
+    }
+    
+    // Reset warning jika jumlah tangan sudah sesuai
+    if (handCountWarning) {
+      setHandCountWarning("");
+    }
+
+    // Capture gambar dari video
     const canvas = document.createElement("canvas");
     canvas.width = videoRef.current.videoWidth;
     canvas.height = videoRef.current.videoHeight;
@@ -155,19 +185,32 @@ export default function HomePage() {
     if (!ctx) return;
     ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
     const imageData = canvas.toDataURL("image/jpeg", 0.8);
-    const modeSelect = document.getElementById("detection-mode") as HTMLSelectElement;
-    const detectionMode = modeSelect.value.toLowerCase().includes('sibi') ? 'sibi' : 'bisindo';
-    try {
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-  
-  const response = await fetch(`${apiUrl}/predict`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image: imageData, landmarks, mode: detectionMode }),
-  });
+    // Normalisasi landmarks: Flatten koordinat x, y, z untuk setiap landmark
+    const normalizedLandmarks = landmarks.map(hand => 
+      hand.map(point => ({
+        x: point.x,
+        y: point.y,
+        z: point.z
+      }))
+    );
+
+    try {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+      
+      const response = await fetch(`${apiUrl}/predict`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          image: imageData, 
+          landmarks: normalizedLandmarks, 
+          mode: detectionMode 
+        }),
+      });
+
       if (!response.ok) throw new Error(`Server error: ${response.statusText}`);
       const result = await response.json();
+      
       if (result.prediction && isDetectingRef.current) {
         if (result.prediction === lastPredictionRef.current) {
           predictionCountRef.current += 1;
@@ -175,13 +218,18 @@ export default function HomePage() {
           lastPredictionRef.current = result.prediction;
           predictionCountRef.current = 1;
         }
+        
+        // Tambahkan prediksi setelah threshold tercapai
         if (predictionCountRef.current === PREDICTION_THRESHOLD) {
           setPredictionResult(prev => prev + result.prediction);
+          // Reset counter setelah menambahkan prediksi
+          predictionCountRef.current = 0;
         }
       }
     } catch (err) {
       console.error("Failed to send data to server:", err);
-      setIsDetecting(false);
+      // Jangan langsung stop deteksi pada error tunggal
+      // setIsDetecting(false);
     }
   };
 
@@ -301,6 +349,19 @@ export default function HomePage() {
             <div>
               <label htmlFor="detected-message">Pesan Terdeteksi</label>
               <textarea id="detected-message" rows={4} readOnly value={predictionResult} />
+              {handCountWarning && (
+                <div style={{ 
+                  color: '#d9534f', 
+                  fontSize: '0.85rem', 
+                  marginTop: '0.5rem',
+                  padding: '0.5rem',
+                  background: '#ffe6e6',
+                  borderRadius: '5px',
+                  border: '1px solid #ffcccc'
+                }}>
+                  ⚠️ {handCountWarning}
+                </div>
+              )}
             </div>
             <div>
               <label htmlFor="suggestion">Saran Kata</label>
